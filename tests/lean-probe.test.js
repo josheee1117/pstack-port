@@ -91,6 +91,117 @@ test("probe CLI recognizes TS class methods and named arrows and function expres
   }
 });
 
+test("probe CLI counts JSX tags and attribute lines and scans only code in JSX interpolations", (t) => {
+  const cwd = scratch(t);
+  const file = source(cwd, "component.jsx", [
+    "export const Card = () => (",
+    "  <Panel",
+    '    title="return null"',
+    "    caption={<strong />}",
+    "    read={() => {",
+    "      if (ready) return null;",
+    "      return value;",
+    "    }}",
+    "  >",
+    "    return null",
+    "    <span>return null</span>",
+    "    {(() => {",
+    "      if (busy) {",
+    "        if (status === null) return null;",
+    "      }",
+    "      return status;",
+    "    })()}",
+    "  </Panel>",
+    ");",
+    "export const next = () => <><span /></>;",
+  ].join("\n"));
+  const methods = scan(cwd, file);
+  assert.deepEqual(spans(methods), [["Card", 1, 19], ["next", 20, 20]]);
+  assert.equal(methods[0].effective_lines, 16);
+  assert.equal(methods[0].max_nesting, 2);
+  assert.deepEqual(methods[0].sentinels, ["L6: if (ready) return null;", "L14: if (status === null) return null;"]);
+});
+
+test("probe CLI separates nested JS declarations from the enclosing method metrics", (t) => {
+  const cwd = scratch(t);
+  const file = source(cwd, "nested.js", [
+    "function outer() {",
+    "  function inner() {",
+    "    if (ready) return null;",
+    "    if (outcome == null) use();",
+    "    return value;",
+    "  }",
+    "  const callback = () => {",
+    "    if (busy) return null || fallback;",
+    "    if (result === null) return fallback;",
+    "    return inner();",
+    "  };",
+    "  return callback();",
+    "}",
+  ].join("\n"));
+  const [outer, inner, callback] = scan(cwd, file);
+  assert.equal(outer.effective_lines, 3);
+  assert.equal(outer.max_nesting, 0);
+  assert.deepEqual(outer.sentinels, []);
+  assert.deepEqual([inner.name, callback.name], ["inner", "callback"]);
+  assert.deepEqual([inner, callback].map(({ sentinels }) => sentinels), [
+    ["L3: if (ready) return null;", "L4: if (outcome == null) use();"],
+    ["L9: if (result === null) return fallback;"],
+  ]);
+});
+
+test("probe CLI keeps generic get and set methods and typed guard bodies", (t) => {
+  const cwd = scratch(t);
+  const file = source(cwd, "queue.ts", [
+    "class Queue {",
+    "  get<T>(x: T) { return x; }",
+    "  set<T>(x: T) { this.value = x; }",
+    "  guard(x: unknown): x is { id: string } {",
+    "    if (x) return true;",
+    "    return false;",
+    "  }",
+    "  readonlyList(): readonly { id: string }[] { return []; }",
+    "}",
+  ].join("\n"));
+  const methods = scan(cwd, file);
+  assert.deepEqual(spans(methods), [["get", 2, 2], ["set", 3, 3], ["guard", 4, 7], ["readonlyList", 8, 8]]);
+  assert.equal(methods[2].max_nesting, 1);
+});
+
+test("probe CLI distinguishes a TS non-null assertion before division from prefix negation before regex", (t) => {
+  const cwd = scratch(t);
+  const file = source(cwd, "divide.ts", [
+    "function divide(a: number | undefined, b: number) {",
+    "  const r = a! / b; // }}}}",
+    "  if (!/}/.test('ok')) return r;",
+    "  return null;",
+    "}",
+    "function following() { return true; }",
+  ].join("\n"));
+  const methods = scan(cwd, file);
+  assert.deepEqual(spans(methods), [["divide", 1, 5], ["following", 6, 6]]);
+  assert.deepEqual(methods[0].sentinels, ["L4: return null;"]);
+});
+
+test("probe CLI ignores Java class literals and record variables when identifying class bodies", (t) => {
+  const cwd = scratch(t);
+  const file = source(cwd, "Service.java", [
+    "class Service {",
+    "  boolean check(Class<?> cls, Object record) {",
+    "    if (cls == Service.class && new Task() {",
+    "      public boolean literalGhost() { return true; }",
+    "    }.ready()) return true;",
+    "    if (record != null && new Task() {",
+    "      public boolean recordGhost() { return true; }",
+    "    }.ready()) return true;",
+    "    return false;",
+    "  }",
+    "}",
+    "record Actual(int id) { boolean valid() { return id > 0; } }",
+  ].join("\n"));
+  assert.deepEqual(spans(scan(cwd, file)), [["check", 2, 10], ["valid", 12, 12]]);
+});
+
 test("probe CLI preserves Java method boundaries and counts braced control flow, outer try and null returns", (t) => {
   const cwd = scratch(t);
   const file = source(cwd, "Worker.java", [
@@ -111,14 +222,15 @@ test("probe CLI preserves Java method boundaries and counts braced control flow,
     "      }",
     "      return new Result(load(text), null);",
     "    } catch (Exception e) {",
-    "      return null;",
+    "      return",
+    "          null;",
     "    }",
     "  }",
     "  private int next() { return 1; }",
     "}",
   ].join("\n"));
   const methods = scan(cwd, file);
-  assert.deepEqual(spans(methods), [["run", 2, 20], ["next", 21, 21]]);
+  assert.deepEqual(spans(methods), [["run", 2, 21], ["next", 22, 22]]);
   assert.equal(methods[0].max_nesting, 4);
   assert.equal(methods[0].outer_try_ratio, 1);
   assert.deepEqual(methods[0].flags, ["max_nesting=4>3", "outer_try=100%>=70%", "null_sentinel(2)"]);
@@ -177,6 +289,8 @@ test("probe CLI counts Python outer try and does not attribute nested function s
     "    try:",
     "        def inner():",
     "            return None",
+    "        class Local:",
+    "            def method(self): return None",
     "        if result is None:",
     "            use(inner)",
     "    except ValueError:",
@@ -184,11 +298,27 @@ test("probe CLI counts Python outer try and does not attribute nested function s
     "    finally:",
     "        finish()",
   ].join("\n"));
-  const [outer, inner] = scan(cwd, file);
+  const [outer, inner, method] = scan(cwd, file);
+  assert.equal(outer.effective_lines, 9);
+  assert.equal(outer.outer_try_lines, 9);
   assert.equal(outer.outer_try_ratio, 1);
   assert.equal(outer.max_nesting, 2);
-  assert.deepEqual(outer.sentinels, ["L5: if result is None:", "L8: return Result(1, None)"]);
+  assert.deepEqual(outer.sentinels, ["L7: if result is None:", "L10: return Result(1, None)"]);
   assert.deepEqual(inner.sentinels, ["L4: return None"]);
+  assert.deepEqual(method.sentinels, ["L6: def method(self): return None"]);
+});
+
+test("probe CLI distinguishes Python default arguments from constructor and tuple sentinels", (t) => {
+  const cwd = scratch(t);
+  const file = source(cwd, "sentinels.py", [
+    'def lookup(d): return d.get("k", None)',
+    'def iterate(it): return next(it, None)',
+    'def attribute(o): return getattr(o, "x", None)',
+    'def tuple_result(ok): return ok, None',
+    'def constructor_result(ok): return dto.Result(ok, None)',
+  ].join("\n"));
+  const methods = scan(cwd, file);
+  assert.deepEqual(methods.map(({ sentinels }) => sentinels.length), [0, 0, 0, 1, 1]);
 });
 
 function git(cwd, ...args) {
@@ -243,6 +373,53 @@ test("probe CLI uses the merge base on committed branches and honors an explicit
   source(cwd, "later.tsx", "export const later = () => { return 1; };\n");
   assert.deepEqual(sources(scan(cwd, "--diff", "HEAD")), ["later.tsx:later"]);
   assert.deepEqual(sources(scan(cwd, "--diff", "trunk")), ["later.tsx:later", "sub/pkg/tracked.py:existing"]);
+});
+
+test("probe CLI scans historical ranges at their committed endpoint and excludes worktree changes", (t) => {
+  const { cwd, original } = repository(t);
+  git(cwd, "branch", "baseline");
+  source(cwd, "sub/pkg/tracked.py", original.replace("return 1", "return 3"));
+  source(cwd, "历史文件.py", "def committed_only(): return 4\n");
+  git(cwd, "add", ".");
+  commit(cwd, "version to scan");
+  git(cwd, "branch", "snapshot");
+  git(cwd, "switch", "-qc", "diverged", "baseline");
+  source(cwd, "baseline-only.py", "def baseline_only(): return 0\n");
+  git(cwd, "add", ".");
+  commit(cwd, "diverged base");
+  source(cwd, "sub/pkg/tracked.py", "def workspace(): return 9\n" + original);
+  source(cwd, "untracked.py", "def untracked(): return 8\n");
+  const expected = [["existing", 1, 2], ["committed_only", 1, 1]];
+  assert.deepEqual(spans(scan(cwd, "--diff", "diverged..snapshot")), expected);
+  git(cwd, "rm", "-qf", "sub/pkg/tracked.py");
+  assert.deepEqual(spans(scan(cwd, "--diff", "diverged...snapshot")), expected);
+  git(cwd, "switch", "-qf", "snapshot");
+  assert.deepEqual(spans(scan(cwd, "--diff", "baseline...")), expected);
+});
+
+test("probe CLI finds remote base branch candidates without origin/HEAD or local main", (t) => {
+  const { cwd, original } = repository(t);
+  const base = git(cwd, "rev-parse", "HEAD").trim();
+  git(cwd, "branch", "-m", "topic");
+  source(cwd, "sub/pkg/tracked.py", original.replace("return 1", "return 3"));
+  git(cwd, "add", ".");
+  commit(cwd, "topic change");
+  git(cwd, "branch", "dev");
+  for (const branch of ["main", "master", "dev"]) {
+    const remoteRef = `refs/remotes/origin/${branch}`;
+    git(cwd, "update-ref", remoteRef, base);
+    assert.deepEqual(sources(scan(cwd, "--diff")), ["sub/pkg/tracked.py:existing"], remoteRef);
+    git(cwd, "update-ref", "-d", remoteRef);
+  }
+});
+
+test("probe CLI includes a method when a deletion is anchored at its final surviving line", (t) => {
+  const { cwd, original } = repository(t);
+  source(cwd, "sub/pkg/tracked.py", original.replace("return 1", "return 1\n    # deleted tail\n    finish()"));
+  git(cwd, "add", ".");
+  commit(cwd, "add method tail");
+  source(cwd, "sub/pkg/tracked.py", original);
+  assert.deepEqual(spans(scan(cwd, "--diff", "HEAD")), [["existing", 1, 2]]);
 });
 
 test("probe CLI handles deletions, binary paths, and non-Git directories without a traceback", (t) => {

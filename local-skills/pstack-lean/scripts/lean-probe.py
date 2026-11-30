@@ -16,6 +16,7 @@ from pathlib import Path
 BRACE_SUFFIXES = {".java", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"}
 SOURCE_SUFFIXES = BRACE_SUFFIXES | {".py"}
 PY_FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
+PY_SCOPES = PY_FUNCTIONS + (ast.ClassDef, ast.Lambda)
 PY_TRIES = (ast.Try,) + ((ast.TryStar,) if hasattr(ast, "TryStar") else ())
 PY_CONTROL = (ast.If, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith, ast.Match) + PY_TRIES
 OUTCOMES = {"outcome", "status", "result"}
@@ -42,12 +43,24 @@ def is_none(node):
     return isinstance(node, ast.Constant) and node.value is None
 
 
+def python_return_sentinel(value):
+    if isinstance(value, ast.Tuple) and value.elts:
+        return is_none(value.elts[-1])
+    if isinstance(value, ast.Call) and len(value.args) >= 2:
+        callee = value.func
+        if isinstance(callee, ast.Attribute):
+            name = callee.attr
+        elif isinstance(callee, ast.Name):
+            name = callee.id
+        else:
+            return False
+        return name[0].isupper() and is_none(value.args[-1])
+    return is_none(value)
+
+
 def python_sentinel(node):
     if isinstance(node, ast.Return):
-        value = node.value
-        if isinstance(value, ast.Call) and len(value.args) >= 2:
-            value = value.args[-1]
-        return is_none(value)
+        return python_return_sentinel(node.value)
     return (isinstance(node, ast.Compare) and isinstance(node.left, ast.Name)
             and node.left.id in OUTCOMES and isinstance(node.ops[0], (ast.Is, ast.Eq))
             and is_none(node.comparators[0]))
@@ -55,10 +68,10 @@ def python_sentinel(node):
 
 def python_facts(nodes, depth=0):
     for node in nodes:
-        if isinstance(node, PY_FUNCTIONS + (ast.ClassDef, ast.Lambda)):
-            continue
         level = depth + isinstance(node, PY_CONTROL)
         yield node, level
+        if isinstance(node, PY_SCOPES):
+            continue
         for child in ast.iter_child_nodes(node):
             # The AST uses a nested If for an elif at the same indentation.
             elif_clause = (isinstance(node, ast.If) and isinstance(child, ast.If)
@@ -98,6 +111,9 @@ def python_methods(text):
         body = node.body[1:] if ast.get_docstring(node) is not None else node.body
         lines = code_lines.intersection(range(body[0].lineno, node.end_lineno + 1)) if body else set()
         facts = list(python_facts(body))
+        for child, _ in facts:
+            if isinstance(child, PY_FUNCTIONS + (ast.ClassDef,)):
+                lines.difference_update(range(child.lineno + 1, child.end_lineno + 1))
         nesting = max((depth for _, depth in facts), default=0)
         sentinels = sorted({item.lineno for item, _ in facts if python_sentinel(item)})
         outer_try = max((sum(item.lineno <= line <= item.end_lineno for line in lines)
@@ -110,6 +126,7 @@ TOKEN = re.compile(r"[\w$]+|===|!==|=>|==|!=|\+\+|--|\?\.|\s+|.")
 IDENTIFIER = re.compile(r"[^\W\d]\w*|[$\w]*\$[$\w]*")
 AFTER_CONTROL_HEADER = object()
 AFTER_BLOCK = object()
+AFTER_NON_NULL_ASSERTION = object()
 REGEX_PREFIX = {"", "(", "[", "{", "=", ",", ":", ";", "?", "=>", "return", "throw",
                 "yield", "case", "typeof", "void", "delete", "in", "of", "else", "do",
                 "await", "new", "instanceof", "==", "===", "!=", "!==", AFTER_CONTROL_HEADER, AFTER_BLOCK}
@@ -156,6 +173,7 @@ def template_end(text, start, jsx):
 
 
 JSX_TAG = re.compile(r"<(/?)([\w$][\w$.:-]*|(?=>))(?=[\s/<>])")
+JSX_OPEN, JSX_CLOSE, JSX_LAYOUT = "<jsx>", "</jsx>", "<markup>"
 
 
 def jsx_type_end(text, position):
@@ -167,44 +185,66 @@ def jsx_type_end(text, position):
     return len(text)
 
 
-def jsx_tag_end(text, position):
+def jsx_layout(text, start, end):
+    for match in re.finditer(r"(?m)^[^\S\n]*\S", text[start:end]):
+        offset = start + match.end() - 1
+        yield JSX_LAYOUT, offset, offset + 1
+
+
+def jsx_interpolation(text, opening):
+    embedded = lex_braces(text, False, True, opening + 1, interpolation=True)
+    return [("{", opening, opening + 1), *embedded]
+
+
+def jsx_tag_tokens(text, tag):
+    position = tag.end()
+    start = tag.start()
+    tokens = []
     while position < len(text):
         char = text[position]
         if char == ">":
-            return position + 1
+            tokens.extend(jsx_layout(text, start, position + 1))
+            return tokens, position + 1
         if char == "<":
             position = jsx_type_end(text, position)
         elif char in "\"'":
             position = quoted_end(text, position, char)
         elif char == "{":
-            position = interpolation_end(text, position + 1, True)
+            tokens.extend(jsx_layout(text, start, position))
+            embedded = jsx_interpolation(text, position)
+            tokens.extend(embedded)
+            position = start = embedded[-1][2]
         else:
             position += 1
-    return position
+    return [], position
 
 
-def jsx_end(text, start):
+def collect_jsx(text, start):
+    # Pair the JSX expression so that commas and newlines in it cannot end an arrow body.
+    tokens = [(JSX_OPEN, start, start + 1)]
     tags = []
     position = start
     while position < len(text):
         tag = JSX_TAG.match(text, position)
         if tag:
             closing, name = tag.groups()
-            end = jsx_tag_end(text, tag.end())
-            if closing and (not tags or tags.pop() != name):
+            layout, position = jsx_tag_tokens(text, tag)
+            if not layout or (closing and (not tags or tags.pop() != name)):
                 break
-            if not closing and not text.startswith("/>", end - 2):
+            if not closing and not text.startswith("/>", position - 2):
                 tags.append(name)
-            if not tags and text[end - 1:end] == ">":
-                return end
-            position = end
+            tokens.extend(layout)
+            if not tags:
+                return tokens + [(JSX_CLOSE, position - 1, position)]
         elif not tags or text[position] == "<":
             break
         elif text[position] == "{":
-            position = interpolation_end(text, position + 1, True)
+            embedded = jsx_interpolation(text, position)
+            tokens.extend(embedded)
+            position = embedded[-1][2]
         else:
             position += 1
-    return start
+    return []
 
 
 def literal_end(text, start, java, jsx, previous):
@@ -214,8 +254,6 @@ def literal_end(text, start, java, jsx, previous):
         return quoted_end(text, start, marker)
     if not java and char == "`":
         return template_end(text, start, jsx)
-    if jsx and char == "<" and previous in REGEX_PREFIX:
-        return jsx_end(text, start)
     if not java and char == "/" and previous in REGEX_PREFIX:
         end = quoted_end(text, start, "/")
         while end > start and end < len(text) and text[end].isalpha():
@@ -242,6 +280,12 @@ def lex_braces(text, java, jsx, position=0, interpolation=False):
         position = comment_end(text, start)
         if position > start:
             continue
+        if jsx and text[start] == "<" and previous in REGEX_PREFIX:
+            embedded = collect_jsx(text, start)
+            if embedded:
+                previous, _, position = embedded[-1]
+                yield from embedded
+                continue
         position = literal_end(text, start, java, jsx, previous)
         if position > start:
             previous = '""'
@@ -255,10 +299,12 @@ def lex_braces(text, java, jsx, position=0, interpolation=False):
         yield token, start, position
         if interpolation and token == "}" and not braces:
             return
-        previous = after_token(token, previous, parens, braces)
+        previous = after_token(token, previous, parens, braces, java)
 
 
-def after_token(token, previous, parens, braces):
+def after_token(token, previous, parens, braces, java):
+    if not java and token == "!" and previous not in REGEX_PREFIX:
+        return AFTER_NON_NULL_ASSERTION
     if token == "(":
         parens.append(previous in CONDITIONS)
     if token == ")" and parens and parens.pop():
@@ -270,27 +316,7 @@ def after_token(token, previous, parens, braces):
     return token
 
 
-def brace_tokens(text, suffix):
-    tokens = []
-    masked = list(text)
-    position = 0
-    for token, start, end in lex_braces(text, suffix == ".java", suffix in {".jsx", ".tsx"}):
-        if token == '""':
-            mask_span(masked, start, end)
-        mask_span(masked, position, start)
-        tokens.append((token, start))
-        position = end
-    mask_span(masked, position, len(text))
-    return tokens, "".join(masked)
-
-
-def mask_span(masked, start, end):
-    for offset in range(start, end):
-        if masked[offset] != "\n":
-            masked[offset] = " "
-
-
-CLOSE = {")": "(", "]": "[", "}": "{"}
+CLOSE = {")": "(", "]": "[", "}": "{", JSX_CLOSE: JSX_OPEN}
 
 
 def delimiter_pairs(code):
@@ -328,11 +354,14 @@ def skip_group(code, pairs, index):
     return pairs.get(index, index) + 1 if code[index] in CLOSE.values() else index + 1
 
 
+TYPE_BEFORE_OBJECT = {":", "|", "&", "?", "=>", "is", "readonly"}
+
+
 def after_type(code, pairs, start, stops):
     index = start
     while index < len(code):
         token = code[index]
-        if token in stops and (token != "{" or code[index - 1] not in {":", "|", "&", "?", "=>"}):
+        if token in stops and (token != "{" or code[index - 1] not in TYPE_BEFORE_OBJECT):
             break
         if token in {";", "=", "}"}:
             break
@@ -365,19 +394,30 @@ def function_body(code, pairs, function):
 JS_MODIFIERS = {"async", "private", "public", "protected", "static", "readonly", "get", "set",
                 "override", "abstract", "declare", "accessor", "*", "#"}
 JAVA_CLASSES = {"class", "interface", "enum", "record"}
+JAVA_CLASS_PREDECESSORS = {".", "instanceof", "==", "!=", "<", ">", "&", "|", "!"}
 NOT_METHODS = CONDITIONS | {"else", "new", "return", "throw", "super", "this"}
 
 
 def find_class_bodies(code, pairs, java):
     class_words = JAVA_CLASSES if java else {"class"}
-    return {body for index, token in enumerate(code[:-1]) if token in class_words
-            and code[index + 1] not in {";", ")", "=", ":", ".", "}"}
-            if (body := after_type(code, pairs, index + 1, {"{"})) in pairs}
+    bodies = set()
+    for index, token in enumerate(code[:-1]):
+        if token not in class_words or code[index - 1] == ".":
+            continue
+        following = code[index + 1]
+        if java and code[index - 1] in JAVA_CLASS_PREDECESSORS:
+            continue
+        if not IDENTIFIER.fullmatch(following) and (java or following != "{"):
+            continue
+        body = after_type(code, pairs, index + 1, {"{"})
+        if code[body] == "{" and body in pairs:
+            bodies.add(body)
+    return bodies
 
 
 def class_method(code, pairs, start, java):
     index = start
-    while not java and code[index] in JS_MODIFIERS and code[index + 1] != "(":
+    while not java and code[index] in JS_MODIFIERS and code[index + 1] not in {"(", "<"}:
         index += 1
     name = code[index]
     if (java and name in NOT_METHODS) or not IDENTIFIER.fullmatch(name):
@@ -432,7 +472,7 @@ def brace_declarations(code, pairs, parents, lines, java):
     seen = set()
     for index, token in enumerate(code[:-3]):
         parent = parents[index]
-        if not java and parent == -1 and token in {"const", "let", "var"}:
+        if not java and token in {"const", "let", "var"} and (parent == -1 or code[parent] == "{"):
             name, body, end = named_binding(code, pairs, lines, index)
         else:
             name, body = brace_method_at(code, pairs, index, parent, classes, java)
@@ -452,17 +492,52 @@ def brace_method_at(code, pairs, index, parent, classes, java):
     return "", None
 
 
-BRACE_SENTINEL = re.compile(r"\breturn\s+null\b(?!\s*[?.!=+*/-])|\b(?:outcome|status|result)\s*={2,3}\s*null\b")
+def nested_bodies(declarations):
+    children = {}
+    enclosing = []
+    for _, _, body, end in declarations:
+        while enclosing and not enclosing[-1][0] < body <= end < enclosing[-1][1]:
+            enclosing.pop()
+        if enclosing:
+            children.setdefault(enclosing[-1][0], []).append((body, end))
+        enclosing.append((body, end))
+    return children
 
 
-def brace_sentinel_lines(code, pairs, lines, start, end, masked, offsets, line_at):
-    sentinels = {line_at(match.start()) for match in BRACE_SENTINEL.finditer(masked, offsets[start], offsets[end])}
-    for index in range(start, end):
-        if code[index:index + 2] != ["return", "new"]:
-            continue
-        params = skip_type_params(code, pairs, index + 3)
-        close = pairs.get(params, params)
-        if code[params] == "(" and code[close - 2:close] == [",", "null"]:
+def body_indices(start, end, children):
+    for child_start, child_end in children:
+        yield from range(start, child_start)
+        start = child_end + 1
+    yield from range(start, end)
+
+
+EXPRESSION_CONTINUATION = {
+    "(", "[", ".", "?.", "?", "=", "==", "===", "!=", "!==", ",",
+    "in", "instanceof", "as", "satisfies", '""',
+} | set("+-*/%&|^<>")
+
+
+def brace_return_sentinel(code, pairs, lines, index, java):
+    if not java and lines[index] != lines[index + 1]:
+        return False
+    value = code[index + 1]
+    if value == "null":
+        after = code[index + 2]
+        return (after in {"", ";", "}"} or
+                (not java and lines[index + 1] != lines[index + 2] and after not in EXPRESSION_CONTINUATION))
+    if value != "new":
+        return False
+    params = skip_type_params(code, pairs, index + 3)
+    close = pairs.get(params, params)
+    return code[params] == "(" and code[close - 2:close] == [",", "null"]
+
+
+def brace_sentinel_lines(code, pairs, lines, indices, java):
+    sentinels = set()
+    for index in indices:
+        if code[index] == "return" and brace_return_sentinel(code, pairs, lines, index, java):
+            sentinels.add(lines[index])
+        if code[index] in OUTCOMES and code[index + 1] in {"==", "==="} and code[index + 2] == "null":
             sentinels.add(lines[index])
     return sorted(sentinels)
 
@@ -493,8 +568,8 @@ def control_end(code, pairs, lines, opening):
     return expression_end(code, pairs, lines, opening)
 
 
-def control_ranges(code, pairs, lines, start, end):
-    for index in range(start, end):
+def control_ranges(code, pairs, lines, indices, end):
+    for index in indices:
         token = code[index]
         if token not in CONTROL_WORDS or code[index - 1] in {".", "?."}:
             continue
@@ -529,31 +604,36 @@ def outer_try_lines(code, parents, lines, ranges, body, effective):
     return max(sizes, default=0)
 
 
-def brace_metrics(code, pairs, parents, lines, declaration):
+def brace_metrics(code, pairs, parents, lines, declaration, children, java):
     _, _, body, end = declaration
-    if code[body] != "{":
-        return set(lines[body:end + 1]), 0, 0
-    effective = {lines[i] for i in range(body + 1, end) if code[i] not in {"}", ";"}}
-    ranges = list(control_ranges(code, pairs, lines, body + 1, end))
+    block = code[body] == "{"
+    indices = list(body_indices(body + block, end + (not block), children))
+    effective = {lines[i] for i in indices if code[i] not in {"}", ";"}}
+    ranges = list(control_ranges(code, pairs, lines, indices, end))
     nesting = max_brace_nesting(ranges)
-    return effective, nesting, outer_try_lines(code, parents, lines, ranges, body, effective)
+    outer_try = outer_try_lines(code, parents, lines, ranges, body, effective) if block else 0
+    return effective, nesting, outer_try, brace_sentinel_lines(code, pairs, lines, indices, java)
 
 
 def brace_methods(text, suffix):
-    tokens, masked = brace_tokens(text, suffix)
-    line_offsets = [match.start() for match in re.finditer("\n", text)]
+    java = suffix == ".java"
+    tokens = lex_braces(text, java, suffix in {".jsx", ".tsx"})
+    line_breaks = [match.start() for match in re.finditer("\n", text)]
     source = text.split("\n")
-    code = [token for token, _ in tokens] + [""] * 3
-    offsets = [offset for _, offset in tokens] + [len(text)] * 3
-    line_at = lambda offset: bisect_right(line_offsets, offset) + 1
-    lines = [line_at(offset) for offset in offsets]
+    code, lines = [], []
+    for token, start, _ in tokens:
+        code.append(token)
+        lines.append(bisect_right(line_breaks, start) + 1)
+    code.extend([""] * 3)
+    lines.extend([len(source)] * 3)
     pairs, parents = delimiter_pairs(code)
-    for declaration in brace_declarations(code, pairs, parents, lines, suffix == ".java"):
+    declarations = list(brace_declarations(code, pairs, parents, lines, java))
+    children = nested_bodies(declarations)
+    for declaration in declarations:
         name, start, body, end = declaration
-        effective, nesting, outer_try = brace_metrics(code, pairs, parents, lines, declaration)
-        block = code[body] == "{"
-        sentinels = brace_sentinel_lines(code, pairs, lines, body + block, end if block else end + 1,
-                                         masked, offsets, line_at)
+        effective, nesting, outer_try, sentinels = brace_metrics(
+            code, pairs, parents, lines, declaration, children.get(body, ()), java,
+        )
         yield method_metrics(name, lines[start], lines[end], effective, nesting, outer_try,
                              [sentinel_at(source, line) for line in sentinels])
 
@@ -571,7 +651,7 @@ def git(cwd, *args, required=True):
 
 
 def diff_base(root):
-    for branch in ("origin/HEAD", "main", "master", "dev"):
+    for branch in ("origin/HEAD", "origin/main", "main", "origin/master", "master", "origin/dev", "dev"):
         base = git(root, "merge-base", branch, "HEAD", required=False).strip()
         if base:
             return base.decode()
@@ -588,16 +668,16 @@ def source_paths(output):
             yield path
 
 
-def collect_diff_ranges(root, target):
+def collect_diff_ranges(root, target, end_ref):
     if target.startswith("-"):
         raise ValueError("Git diff target must be a ref or range")
-    # Git compares the ref with the working tree, including changes already in the index.
     diff = ("--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-relative")
     paths = source_paths(git(root, *diff, "--name-only", "-z", "--diff-filter=ACMRT", target, "--"))
     touched = {path: diff_hunks(git(root, *diff, "--unified=0", "--inter-hunk-context=0", target, "--", str(path)))
                for path in paths}
-    untracked = git(root, "ls-files", "--others", "--exclude-standard", "-z")
-    touched.update(dict.fromkeys(source_paths(untracked)))
+    if end_ref is None:
+        untracked = git(root, "ls-files", "--others", "--exclude-standard", "-z")
+        touched.update(dict.fromkeys(source_paths(untracked)))
     return dict(sorted(touched.items()))
 
 
@@ -607,7 +687,7 @@ def diff_hunks(patch):
 
 def method_touched(method, hunks):
     start, end = method["start_line"], method["end_line"]
-    return any(start <= line + count - 1 and end >= line if count else start <= line < end
+    return any(start <= line + count - 1 and end >= line if count else start <= line <= end
                for line, count in hunks)
 
 
@@ -626,11 +706,16 @@ def thresholds(method, max_lines, max_nesting, max_outer_try):
     return flags
 
 
-def scan(root, paths, args):
+def scan(root, paths, args, end_ref):
     for path, hunks in paths.items():
-        if hunks == [] or path.suffix not in SOURCE_SUFFIXES or not (root / path).is_file():
+        if hunks == [] or path.suffix not in SOURCE_SUFFIXES:
             continue
-        raw = (root / path).read_bytes()
+        if end_ref is not None:
+            raw = git(root, "show", f"{end_ref}:{path.as_posix()}")
+        elif (root / path).is_file():
+            raw = (root / path).read_bytes()
+        else:
+            continue
         if b"\0" in raw:
             continue
         text = raw.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
@@ -721,13 +806,17 @@ def main():
         run_self_test()
         return 0
     root = Path.cwd()
+    end_ref = None
     try:
         if args.diff is not None and not args.files:
             root = Path(os.fsdecode(git(root, "rev-parse", "--show-toplevel").rstrip(b"\n")))
-            paths = collect_diff_ranges(root, args.diff or diff_base(root))
+            target = args.diff or diff_base(root)
+            if ".." in target:
+                end_ref = target.rsplit("..", 1)[1] or "HEAD"
+            paths = collect_diff_ranges(root, target, end_ref)
         else:
             paths = dict.fromkeys(map(Path, args.files))
-        methods = list(scan(root, paths, args))
+        methods = list(scan(root, paths, args, end_ref))
     except (OSError, ValueError) as error:
         print(f"lean-probe: {error}", file=sys.stderr)
         return 2
