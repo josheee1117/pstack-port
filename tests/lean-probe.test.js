@@ -122,6 +122,38 @@ test("probe CLI counts JSX tags and attribute lines and scans only code in JSX i
   assert.deepEqual(methods[0].sentinels, ["L6: if (ready) return null;", "L14: if (status === null) return null;"]);
 });
 
+test("probe CLI skips line and block comments inside a JSX opening tag", (t) => {
+  const cwd = scratch(t);
+  const file = source(cwd, "comments.jsx", [
+    "export const PanelView = () => <Panel",
+    "  // onClose={() => { if (a) return null; }}",
+    '  title="panel" /* ignored={() => { if (a) return null; }} */',
+    "  live={() => { if (b) return null; }}",
+    "/>;",
+  ].join("\n"));
+  const methods = scan(cwd, file);
+  assert.deepEqual(spans(methods), [["PanelView", 1, 5]]);
+  assert.deepEqual(methods[0].sentinels, ["L4: live={() => { if (b) return null; }}"]);
+  assert.equal(methods[0].effective_lines, 4);
+});
+
+test("probe CLI keeps both methods after a JSX tag comment with an apostrophe", (t) => {
+  const cwd = scratch(t);
+  const file = source(cwd, "apostrophe.tsx", [
+    "function show() {",
+    "  return <Panel",
+    "    // don't close",
+    "    read={() => { if (ready) return null; }}",
+    "  >it's open</Panel>;",
+    "}",
+    "function following() { return true; }",
+  ].join("\n"));
+  const methods = scan(cwd, file);
+  assert.deepEqual(spans(methods), [["show", 1, 6], ["following", 7, 7]]);
+  assert.deepEqual(methods[0].sentinels, ["L4: read={() => { if (ready) return null; }}"]);
+  assert.equal(methods[0].effective_lines, 3);
+});
+
 test("probe CLI separates nested JS declarations from the enclosing method metrics", (t) => {
   const cwd = scratch(t);
   const file = source(cwd, "nested.js", [
@@ -194,12 +226,15 @@ test("probe CLI ignores Java class literals and record variables when identifyin
     "    if (record != null && new Task() {",
     "      public boolean recordGhost() { return true; }",
     "    }.ready()) return true;",
+    "    if (record instanceof Foo && new Task() {",
+    "      public boolean instanceGhost() { return true; }",
+    "    }.ready()) return true;",
     "    return false;",
     "  }",
     "}",
     "record Actual(int id) { boolean valid() { return id > 0; } }",
   ].join("\n"));
-  assert.deepEqual(spans(scan(cwd, file)), [["check", 2, 10], ["valid", 12, 12]]);
+  assert.deepEqual(spans(scan(cwd, file)), [["check", 2, 13], ["valid", 15, 15]]);
 });
 
 test("probe CLI preserves Java method boundaries and counts braced control flow, outer try and null returns", (t) => {

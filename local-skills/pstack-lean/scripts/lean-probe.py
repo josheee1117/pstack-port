@@ -201,6 +201,11 @@ def jsx_tag_tokens(text, tag):
     start = tag.start()
     tokens = []
     while position < len(text):
+        comment = comment_end(text, position)
+        if comment > position:
+            tokens.extend(jsx_layout(text, start, position))
+            position = start = comment
+            continue
         char = text[position]
         if char == ">":
             tokens.extend(jsx_layout(text, start, position + 1))
@@ -394,7 +399,7 @@ def function_body(code, pairs, function):
 JS_MODIFIERS = {"async", "private", "public", "protected", "static", "readonly", "get", "set",
                 "override", "abstract", "declare", "accessor", "*", "#"}
 JAVA_CLASSES = {"class", "interface", "enum", "record"}
-JAVA_CLASS_PREDECESSORS = {".", "instanceof", "==", "!=", "<", ">", "&", "|", "!"}
+JAVA_CLASS_PREDECESSORS = {"==", "!=", "<", ">", "&", "|", "!"}
 NOT_METHODS = CONDITIONS | {"else", "new", "return", "throw", "super", "this"}
 
 
@@ -405,7 +410,7 @@ def find_class_bodies(code, pairs, java):
         if token not in class_words or code[index - 1] == ".":
             continue
         following = code[index + 1]
-        if java and code[index - 1] in JAVA_CLASS_PREDECESSORS:
+        if java and (following == "instanceof" or code[index - 1] in JAVA_CLASS_PREDECESSORS):
             continue
         if not IDENTIFIER.fullmatch(following) and (java or following != "{"):
             continue
