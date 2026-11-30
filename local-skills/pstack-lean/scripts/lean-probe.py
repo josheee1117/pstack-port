@@ -648,7 +648,7 @@ TEST_SOURCE = re.compile(r"(?:Test|Tests|\.test|\.spec)\.")
 
 
 def git(cwd, *args, required=True):
-    result = subprocess.run(["git", *args], cwd=cwd, capture_output=True)
+    result = subprocess.run(["git", *args], cwd=cwd, capture_output=True, env={**os.environ, "LC_ALL": "C"})
     if result.returncode and required:
         message = result.stderr.decode(errors="replace").strip().splitlines()
         raise ValueError(message[0] if message else f"git {args[0]} exited {result.returncode}")
