@@ -238,14 +238,39 @@ drive_load() {
   done
 }
 
+verify_install() {
+  local output
+  node "$@" || return 1
+  output="$(node "$@")" || return 1
+  printf '%s\n' "$output"
+  printf '%s\n' "$output" | grep -q 'is up to date:' || return 1
+  output="$(node "$@" --dry-run)" || return 1
+  printf '%s\n' "$output"
+  [ "$output" = '[dry-run] nothing written' ]
+}
+
+verify_installed_probe() {
+  local skill="$1" link="$2" target="$3"
+  [ -L "$link" ] && [ "$link" -ef "$target" ] || die "incorrect skill link: $link"
+  cmp -s "$skill/SKILL.md" "$REPO/local-skills/pstack-lean/SKILL.md" || die "stale skill: $skill/SKILL.md"
+  printf 'Verified skill link: %s -> %s\n' "$link" "$(readlink "$link")"
+  python3 "$skill/scripts/lean-probe.py" --self-test
+}
+
 drive_adapters() {
-  local run out
+  local run hosts codex agy lean out
   run="$(run_of)"
+  hosts="$(mktemp -d "$run/project/hosts-XXXXXX")" || die "cannot create temporary host directories"
+  codex="$hosts/codex/skills/pstack-lean"
+  agy="$hosts/gemini/plugins/pstack/skills/pstack-lean"
+  lean="$REPO/local-skills/pstack-lean"
   out="$run/evidence/adapters.txt"
   (
-    cd "$REPO" &&
-    node --test tests/adapter.test.js tests/install.test.js tests/install-agy.test.js tests/install-codex.test.js tests/local-skills.test.js &&
-    python3 local-skills/pstack-lean/scripts/lean-probe.py --self-test
+    export PI_CODING_AGENT_DIR="$run/agent"
+    verify_install "$REPO/tools/install-agy.mjs" --gemini-dir "$hosts/gemini" --t3-home "$hosts/t3" &&
+    verify_installed_probe "$agy" "$agy" "$lean" &&
+    verify_install "$REPO/tools/install-codex.mjs" --codex-home "$hosts/codex" &&
+    verify_installed_probe "$codex" "$codex/scripts" "$lean/scripts"
   ) >"$out" 2>&1 || { cat "$out" >&2; die "adapter / local-skills verification failed"; }
   echo "$out"
 }

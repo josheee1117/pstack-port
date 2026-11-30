@@ -33,7 +33,6 @@ Reply in the user's language. Use these sections in this order. Drop a section o
 ```diff
  src/orders/
 ~├── service.ts        # stock now decrements inside the order transaction
-+├── stock.test.ts     # covers oversell and concurrent orders
  db/migrations/
 +└── 0042_stock_check.sql   # CHECK (stock >= 0)
 ```
@@ -42,13 +41,12 @@ Reply in the user's language. Use these sections in this order. Drop a section o
 
 | 场景 | 怎么验证的 | 结果 | 证据 |
 |---|---|---|---|
-| 库存只剩 1 件时两人同时下单，只有一人成功 | e2e：起服务后并发调 `POST /orders` 两次 | 一单 201，一单 409，库存 0 | `npm run e2e -- stock` 输出第 12 行；`select stock from items where id=7` → 0 |
-| 正常下单扣库存 | 单测 `stock.test.ts` 3 个用例 | 通过 | `node --test` 输出 `pass 3` |
+| 库存只剩 1 件时两人同时下单，只有一人成功 | 直连共享测试环境的订单 API 与 PostgreSQL `orders_test`，并发调用 `POST /orders` 两次 | 一单 201，一单 409，数据库库存为 0 | `npm run e2e -- stock` 输出第 12 行及 `orders_test` 回读结果 |
 
 Rules for the table:
 
 - A suite is not one row. Break it into the scenarios it covered, named from the runner's output or the test titles. "65 项全过" alone does not say what was tested. When a suite is large, give the scenarios that touch this change one row each and fold the rest into one row with the count.
-- An end-to-end row says how the service was started, which entry point was driven (HTTP route, UI page, CLI command), and where data landed (which database or store). A row that ran against in-memory state or a mock in place of the real store says so in **结果**.
+- An end-to-end row names the test environment and the real services it used, how the app started if needed, which entry point it drove, and where it read back the result. If a required service or entry point was unreachable, mark the row `blocked` and say why. Do not substitute mocks or in-memory stores.
 - **结果** is what you observed, not "符合预期". Failing and flaky checks get rows too.
 - **证据** is a pointer the reader can follow: a command plus the line of output that decides it, a file path, a screenshot path, a commit SHA. Quote at most one or two lines. Never a paragraph.
 - Only checks from this run. A check from an earlier session goes in only with its date, marked `之前`.

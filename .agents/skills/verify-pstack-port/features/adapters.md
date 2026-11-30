@@ -1,15 +1,15 @@
 # Portable adapters & local skills
 
-Beyond the Pi TUI extension, `pstack-port` ships portable installer/adapter maps for `agy`, `codex`, and `opencode` (`adapter/`) plus local skills under `local-skills/` (`pstack-report`, `pstack-lean` + `scripts/lean-probe.py`).
+The package ships agy and Codex installers, an OpenCode adapter for manual setup, and local skills under `local-skills/`.
 
 ## Sub-features
 
-- Isolated non-Pi installers & capability maps: `tests/install-agy.test.js`, `tests/install-codex.test.js`, `tests/install.test.js`, and `tests/adapter.test.js` run against temporary home/config directories and assert generated plugin/skill symlinks, placeholder substitution, and override wiring.
-- Local skill expansion & static structural probe: `tests/local-skills.test.js` expands `/skill:pstack-report` and `/skill:pstack-lean` through Pi's real `_expandSkillCommand` and runs `local-skills/pstack-lean/scripts/lean-probe.py --self-test`.
+- Run `tools/install-agy.mjs` and `tools/install-codex.mjs` in temporary host directories. A second install must report that it is up to date. A dry run must report zero pending writes.
+- Read the installed `pstack-lean/SKILL.md` and run `scripts/lean-probe.py --self-test` through each host's filesystem path. Check the agy skill-directory link and the Codex `scripts` link.
 
 ## How to get to it (user POV)
 
-Run the installer for `agy`, `codex`, or `opencode` per `docs/install.md`, or invoke `/skill:pstack-lean` in Pi / read `local-skills/pstack-lean/SKILL.md` in `agy` and `codex`.
+Run `node tools/install-agy.mjs` or `node tools/install-codex.mjs` as described in `docs/install.md`. For OpenCode, follow `adapter/opencode.md`. In Pi, invoke `/skill:pstack-lean`.
 
 ## Driving it with tmux
 
@@ -21,4 +21,4 @@ Saves the full isolated installer and probe test transcript to `<run>/evidence/a
 
 ## Gotchas
 
-- Interactive `agy` IDE, `codex` TUI, and `opencode` TUI host UIs are external applications and are not launched by `drive.sh`; `drive adapters` verifies their real filesystem installers and generated bundle layouts in isolated temp directories.
+- The check covers installer commands and generated files under `<run>/project`. Host login, interactive skill invocation, and drift in a user's real host directories require separate evidence.

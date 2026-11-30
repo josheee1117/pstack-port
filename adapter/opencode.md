@@ -1,10 +1,10 @@
 # pstack on opencode
 
-The pstack skills were written for Cursor. On opencode, read them through this map, plus `adapter/overrides.md` for the package rules. The package root is the directory that holds this `adapter/` folder, /Users/hejiayuan/code_me/pstack-port on this machine. Use only tools present in your session and check their schema before calling them; this map does not grant permissions.
+The pstack skills were written for Cursor. On opencode, read this map and `adapter/overrides.md` before the first skill you use. The package rules take precedence over the skill body. The `root` placeholder in a skill means the directory that contains this `adapter/` folder. Use only tools present in your session and check their schema before calling them; this map does not grant permissions.
 
 ## Finding files
 
-- The skills are `skills/<name>/SKILL.md` under the package root, and `~/.config/opencode/skills/pstack-<name>/SKILL.md` when the install symlinks them there. The `skill` tool loads them by `id`, as `pstack-<name>`. The user's global rules reveal only `pstack-setup`; load any other skill by its exact id.
+- Find skill sources under `skills/` and `local-skills/` in the package root. For a manual OpenCode setup, link each skill directory under `~/.config/opencode/skills/` using its frontmatter name. The `skill` tool loads them by `id`, as `pstack-<name>`. The user's global rules reveal only `pstack-setup`; load any other skill by its exact id.
 - A project skill (`.cursor/skills/<name>/`) goes in `.agents/skills/<name>/`, never `.pi/skills/`: many repos ignore `.pi/`, and only Pi reads it. This covers `verify-<app>/` from create-verification-skill and create-formal-verification-skill, the `verify-*` skill maintain-verification-skill edits, and automate-me's `<handle>-mode/` mode skill. opencode reads `.agents/skills/` and `.claude/skills/` itself, so both work here.
 - After writing a project skill, create the relative symlink `.claude/skills/<name>` pointing at `../../.agents/skills/<name>`, and skip that step when anything already exists at that path. Pi, Codex, and opencode read `.agents/skills/`, Claude Code reads only `.claude/skills/`, so the link keeps one copy for all four tools.
 - maintain-verification-skill step 0 looks for its target in this order: `.agents/skills/verify-*`, then `.claude/skills/verify-*`, then `.pi/skills/verify-*`. The last two are old locations: when a real directory matches there, name it and tell the user to move it to `.agents/skills/` and add the `.claude` symlink. Do not move it yourself.

@@ -12,10 +12,10 @@ Report only. Do not apply fixes.
 
 ## Step 0 — Run Static Structure Probe First
 
-Before reading line by line, run `scripts/lean-probe.py` (next to this `SKILL.md`) on this run's diff:
+Before reading line by line, run the probe on this run's diff. Replace the root placeholder with the package path from the host adapter:
 
 ```bash
-python3 <this-skill-dir>/scripts/lean-probe.py --diff
+python3 "{{root}}/local-skills/pstack-lean/scripts/lean-probe.py" --diff
 ```
 
 Treat every triggered threshold (`effective_lines > 30`, `max_nesting > 3`, `outer_try >= 70%`, `null_sentinel >= 1`) as a mandatory inspection hotspot. Thresholds flag structural hazards to inspect in context; justified exceptions are allowed without mechanical splintering.
@@ -35,7 +35,7 @@ Only what this diff introduced or touched. Apply the **Dual Standard on Decompos
 
 ## Never cut
 
-External contracts, permissions, transactions, idempotency, error handling, tests, accessibility, and **named Composed Method domain steps that keep entry orchestration readable on one screen**. Removing these is damage, not simplification.
+External contracts, permissions, transactions, idempotency, error handling, real end-to-end verification scripts and contract assertions, accessibility, and **named Composed Method domain steps that keep entry orchestration readable on one screen**. Removing these is damage, not simplification.
 
 ## Verify before reporting
 
@@ -51,4 +51,4 @@ Open the code at each flagged line and trace its callers with `rg`. A finding fr
 
 ## Loop
 
-The author applies the report, then runs this review once more. Stop at two rounds. Any blocker or important finding left is reported to the human instead of moving on. After the rework, run the project's own checks and the verification skill, and list what was removed or converged in the handoff.
+The author applies the report, then runs this review once more. Stop at two rounds. Any blocker or important finding left is reported to the human instead of moving on. After the rework, run the project's end-to-end verification and list what was removed or consolidated in the handoff.
