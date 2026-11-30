@@ -213,7 +213,7 @@ drive_load() {
         answer="generalPurpose"
         ;;
       statechart)
-        question="不要执行模型检查，不调用工具。仅根据本技能 Read the report 段落回答：按原配置运行 TLC 的原始输出保存在哪个文件？只回复文件名。"
+        question="不要执行模型检查，不调用工具。仅根据本技能 Read the TLA+ report 段落回答：按原配置运行 TLC 的原始输出保存在哪个文件？只回复文件名。"
         answer="tlc.out"
         ;;
       lean)
