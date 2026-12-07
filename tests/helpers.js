@@ -83,12 +83,12 @@ export function unexpectedSkillDiagnostics(diagnostics) {
   return diagnostics.filter((d) => String(d.path ?? "").startsWith(skillsDir) && !allowed.has(d.message));
 }
 
-// Upstream pstack 0.15.47's skills at 2dd5c0ccc5b207dc23a69759871a35954082cbf7, minus make-bot-ui (Cursor's Grok Bot runtime).
+// Upstream pstack 0.15.51's skills at ab87fbc2134ca71833bfb23e44ac4cb398960053, minus make-bot-ui (Cursor's Grok Bot runtime).
 export const upstreamSkillDirs = [
   "architect", "arena", "automate-me", "benchmark-checklist", "blast-radius", "bro", "correct",
   "create-formal-verification-skill", "create-verification-skill", "figure-it-out", "how", "in-your-own-words", "interrogate",
   "maintain-formal-verification-skill", "maintain-verification-skill",
-  "ketchup", "ketchup-video", "no-comments", "poteto-help", "poteto-mode",
+  "ketchup", "ketchup-video", "no-comments", "no-prose", "poteto-help", "poteto-mode",
   "recall", "reflect", "reframe", "setup-pstack", "sharpen", "show-me-your-work", "statechart", "swarm", "tdd", "teach",
   "technical-writing", "typescript-best-practices", "unslop", "why",
   ...[

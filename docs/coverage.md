@@ -21,6 +21,7 @@
 | `/skill:pstack-swarm` | 并行分工再汇总 | 可用。每个工作者是一个后台子代理，写代码的各用一个 git worktree。在 pm 里派的多单并行写代码改走 pm 的 `tools/swarm`（队列、worker、列车合并，见 pm ADR 0030、0031），这里只管单个会话内的分工 | pi-subagents |
 | `/skill:pstack-interrogate` | 对手各自在独立 worktree 里设法弄坏改动或设计，用实际运行证明问题，主审重跑确认，只报告证实的问题，不修代码 | 可用。只有一个模型时仍用独立上下文和 worktree 运行取证，主审重跑确认，结论注明少了模型多样性 | pi-subagents |
 | `/skill:pstack-correct` | 把反复出现的同类错误变成架构、类型、lint 或测试层面的硬约束 | 可用 | 无 |
+| `/skill:pstack-no-prose` | 精简面向代理的说明文字：能强制的改成代码、类型、lint 或测试并删掉原文，剩下的用三组盲测消融对照决定去留 | 可用。上游列的 `.cursor/rules/**`、`.cursor/skills/**` 在 Pi 上对应项目的 `.agents/skills/`、`.claude/skills/` 和各平台规则文件；消融步骤要多个隔离的子代理和别家判分模型，只有一个模型时注明少了模型多样性 | 消融步骤需 pi-subagents |
 | `/skill:pstack-benchmark-checklist` | 报告性能数字前逐项核对测量是否可信 | 可用。部分命令（`nproc`、`strace`）只在 Linux 上有，macOS 用 `sysctl -n hw.ncpu`、`dtruss` 等对应工具 | 无 |
 | `/skill:pstack-tdd` | 先写失败测试再修 | 可用 | 无 |
 | `/skill:pstack-bro` | 用大白话重说上一条回复 | 可用 | 无 |

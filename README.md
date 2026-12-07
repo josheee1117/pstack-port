@@ -2,7 +2,7 @@
 
 把 pstack 的理解、设计、实现、独立审查、验证和交付流程带到 Pi。保留上游大部分正文和目录结构，用独立适配层处理工具、路径和执行差异；支持选择性吸收上游改进，不要求完整照搬。技能是普通 Markdown，Pi、Codex、agy 和 opencode 都能读；`/pstack` 命令、状态栏和计划视图由本包的 Pi 扩展提供。
 
-当前基于上游 pstack 0.15.50。包含 34 个公共技能、24 个原则、22 个 playbook，以及一个无 npm 运行时依赖的扩展。本包另有 2 个自有技能：`pstack-report` 用于收尾报告，`pstack-lean` 用于编码完成后的精简审查。去掉完全依赖 Cursor Grok Bot 的 `make-bot-ui`。注册名和中文描述是本地改动，worktree 审计使用 Pi 专用实现。
+当前基于上游 pstack 0.15.51。包含 35 个公共技能、24 个原则、22 个 playbook，以及一个无 npm 运行时依赖的扩展。本包另有 2 个自有技能：`pstack-report` 用于收尾报告，`pstack-lean` 用于编码完成后的精简审查。去掉完全依赖 Cursor Grok Bot 的 `make-bot-ui`。注册名和中文描述是本地改动，worktree 审计使用 Pi 专用实现。
 
 - [安装范围、可选插件和配置](docs/install.md)
 - [技能清单及适用条件](docs/coverage.md)
