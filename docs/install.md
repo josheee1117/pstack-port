@@ -51,6 +51,8 @@ node /path/to/pstack-port/tools/install-codex.mjs
 | `skills/pstack-<名>/` | 真实目录：`SKILL.md` 是包内文件的副本，同目录其余文件（如 `references/`、`scripts/`）建软链，`agents/openai.yaml` 写 `allow_implicit_invocation: false`。这些技能不进自动清单，用 `$pstack-<名>` 点名 |
 | `pstack/codex.md` | 由 `adapter/codex.md` 填成本机绝对路径的适配层 |
 | `AGENTS.md` | 带 `pstack:begin` / `pstack:end` 标记的托管块，指向上面的适配层和 `adapter/overrides.md` |
+| `hooks.json` | 在 `UserPromptSubmit` 末尾追加一条托管钩子，跑包内 `tools/codex-mode-hook.mjs`；其他工具的钩子内容和下标都不变，文件原有缩进保留 |
+| `pstack/mode/<会话 ID>` | 钩子写的会话模式标记，30 天没动的自动清掉 |
 | `.pstack-install.json` | 所有权清单：包根、本脚本写的文件（含 sha256）和软链 |
 
 `pstack-report` 指向 `local-skills/`。
@@ -58,6 +60,12 @@ node /path/to/pstack-port/tools/install-codex.mjs
 不装到 `~/.agents/skills`：Pi 也读那里，会和 Pi 已加载的包重复。Codex 自己也会扫 `~/.agents/skills`，那边已有的技能保持原样。
 
 托管块之外的内容一字不动；`AGENTS.md` 不存在就新建。首次安装时，同名路径已被占用（软链、目录或文件，哪怕指向包内技能），或 `pstack/` 目录非空且没有清单，脚本在写盘前退出、打印冲突路径、退出码非 0；标记只有一半同样拒绝改写。重跑幂等：清单记过且目标没变的软链不动，指错的改对；包里删掉的技能，只按清单清掉它的目录，目录里还有用户文件就保留。清单之外的条目一律不动，包括用户自己建、指向包内技能的链接。
+
+**pstack 模式**：Codex 没有模式概念，`$pstack` 本来只管当轮。钩子补上这一点：提示里出现 `$pstack`（不含 `$pstack-<名>`）就为本会话开模式，之后每轮注入模式提醒和写作规则；`$pstack off` 关，`$pstack status` 查。模式关着时钩子不输出，不占上下文，只多一次进程启动（实测约 0.1 秒）。钩子命令写死 `CODEX_HOME` 和 node 的绝对路径（优先 PATH 上指向同一个 node 的链接，如 `/opt/homebrew/bin/node`，升级 node 不失效）；包挪了位置或换了 node，重跑安装器会原地替换清单记过的旧命令。命令只按 POSIX shell 写，Windows 没有适配。
+
+Codex 按「文件:事件:组下标:钩子下标」记录对钩子的信任，所以安装器只在末尾追加，不删别人的空组；卸载时我们的组若不在末尾，留一个 `{"hooks": []}` 占位，后面别人的钩子下标不变、不用重新信任。`hooks.json` 是软链时安装器拒绝改写。新钩子首次启动 Codex 时要用户本人在信任提示里确认，未信任前不会运行。
+
+安装前若 `hooks.json` 不是合法 JSON，脚本在写盘前退出。`--uninstall` 只删清单记过的那条命令和 `pstack/mode/`，文件因这条钩子才存在时连文件一起删。
 
 若 `$CODEX_HOME/AGENTS.override.md` 存在，Codex 读它而不读 `AGENTS.md`，托管块不会生效；把块放进 override 文件，或删掉它。
 

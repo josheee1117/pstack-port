@@ -306,3 +306,146 @@ test("defaults the codex home to $CODEX_HOME", (t) => {
   assert.ok(existsSync(join(f.skills, "pstack-how", "SKILL.md")));
   assert.ok(existsSync(f.agents));
 });
+
+const hookScript = join(repoRoot, "tools", "codex-mode-hook.mjs");
+const readHooksFile = (f) => JSON.parse(readFileSync(join(f.codex, "hooks.json"), "utf8"));
+const ours = (command) => command.endsWith("codex-mode-hook.mjs") || command.endsWith("codex-mode-hook.mjs'");
+const promptCommands = (data) => (data.hooks?.UserPromptSubmit ?? []).flatMap((group) => group.hooks.map((hook) => hook.command));
+
+test("registers the mode hook once, after the hooks other tools own", (t) => {
+  const f = fixture(t);
+  mkdirSync(f.codex, { recursive: true });
+  const foreign = { hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command: "other-tool recall", timeout: 5 }] }], Stop: [{ hooks: [{ type: "command", command: "other-tool stop" }] }] } };
+  writeFileSync(join(f.codex, "hooks.json"), `${JSON.stringify(foreign, null, 2)}\n`);
+
+  run(f.args);
+  const first = readFileSync(join(f.codex, "hooks.json"), "utf8");
+  const data = JSON.parse(first);
+  const commands = promptCommands(data);
+  assert.equal(commands[0], "other-tool recall", "a foreign hook keeps its position");
+  assert.equal(commands.filter(ours).length, 1);
+  assert.ok(commands[1].includes(hookScript), "the command runs the packaged hook");
+  assert.deepEqual(data.hooks.Stop, foreign.hooks.Stop);
+  const manifest = JSON.parse(readFileSync(join(f.codex, ".pstack-install.json"), "utf8"));
+  assert.deepEqual(manifest.hooks, [{ event: "UserPromptSubmit", command: commands[1] }]);
+
+  const again = run(f.args);
+  assert.match(again, /up to date/);
+  assert.equal(readFileSync(join(f.codex, "hooks.json"), "utf8"), first, "a rerun rewrites nothing");
+  assert.match(run([...f.args, "--dry-run"]), /^\[dry-run\] nothing written$/m);
+});
+
+test("replaces the recorded hook in place when the package moves", (t) => {
+  const f = fixture(t);
+  run(f.args);
+  const manifestPath = join(f.codex, ".pstack-install.json");
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  const stale = "/old/node /old/checkout/tools/codex-mode-hook.mjs";
+  const data = readHooksFile(f);
+  data.hooks.UserPromptSubmit[0].hooks[0].command = stale;
+  data.hooks.UserPromptSubmit.unshift({ hooks: [{ type: "command", command: "other-tool recall" }] });
+  writeFileSync(join(f.codex, "hooks.json"), JSON.stringify(data));
+  writeFileSync(manifestPath, JSON.stringify({ ...manifest, hooks: [{ event: "UserPromptSubmit", command: stale }] }));
+
+  run(f.args);
+  const commands = promptCommands(readHooksFile(f));
+  assert.equal(commands.length, 2);
+  assert.equal(commands[0], "other-tool recall");
+  assert.ok(commands[1].includes(hookScript));
+});
+
+test("uninstall removes only the recorded hook and the mode flags", (t) => {
+  const f = fixture(t);
+  mkdirSync(f.codex, { recursive: true });
+  const userHook = { type: "command", command: `node ${hookScript} --mine` };
+  writeFileSync(join(f.codex, "hooks.json"), JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [userHook] }] } }));
+  run(f.args);
+  mkdirSync(join(f.codex, "pstack", "mode"), { recursive: true });
+  writeFileSync(join(f.codex, "pstack", "mode", "session-1"), "on\n");
+
+  run([...f.args, "--uninstall"]);
+  assert.deepEqual(readHooksFile(f), { hooks: { UserPromptSubmit: [{ hooks: [userHook] }] } }, "a hook the user wrote stays, even for the same script");
+  assert.equal(lexists(join(f.codex, "pstack")), false, "flags and the adapter directory are gone");
+});
+
+test("uninstall deletes hooks.json when it held only the pstack hook", (t) => {
+  const f = fixture(t);
+  run(f.args);
+  run([...f.args, "--uninstall"]);
+  assert.equal(lexists(join(f.codex, "hooks.json")), false);
+});
+
+test("an unreadable hooks.json stops the install before any write", (t) => {
+  const f = fixture(t);
+  mkdirSync(f.codex, { recursive: true });
+  writeFileSync(join(f.codex, "hooks.json"), "{ not json");
+  assert.throws(() => run(f.args), /hooks\.json is not valid JSON/);
+  assert.deepEqual(readdirSync(f.codex), ["hooks.json"]);
+});
+
+test("the mode hook turns on with $pstack, stays on, and turns off", async (t) => {
+  const f = fixture(t);
+  const hook = (session, prompt) => {
+    const out = execFileSync(process.execPath, [hookScript], { input: JSON.stringify({ session_id: session, prompt }), encoding: "utf8", env: { ...process.env, CODEX_HOME: f.codex } });
+    return out.trim() === "" ? undefined : JSON.parse(out).hookSpecificOutput.additionalContext;
+  };
+  assert.equal(hook("a", "plain question"), undefined, "silent while off");
+  assert.equal(hook("a", "$pstack-how this module"), undefined, "a named skill does not enter the mode");
+  assert.match(hook("a", "$pstack fix the bug"), /^pstack mode is on/);
+  const { modeText } = await import("../adapter/mode.mjs");
+  const { ENTRY_SKILL } = await import("../extensions/pstack.js");
+  assert.ok(hook("a", "next turn").startsWith(modeText({ entrySkill: ENTRY_SKILL, planTool: "update_plan", offCommand: "$pstack off" })), "later turns keep the shared reminder, with Codex's plan tool and off command");
+  assert.equal(hook("b", "other session"), undefined, "the flag is per session");
+  assert.match(hook("a", "$pstack status"), /mode is on/);
+  assert.match(hook("a", "$pstack off"), /now off/);
+  assert.equal(hook("a", "after off"), undefined);
+  assert.equal(hook("../escape", "$pstack"), undefined, "a session id that is not a plain name is ignored");
+  assert.equal(lexists(join(f.base, "escape")), false);
+});
+
+test("other tools' hook indexes never shift, and empty groups they own stay", (t) => {
+  const f = fixture(t);
+  mkdirSync(f.codex, { recursive: true });
+  const minified = JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [] }, { hooks: [{ type: "command", command: "a" }] }] } });
+  writeFileSync(join(f.codex, "hooks.json"), `${minified}\n`);
+  run(f.args);
+  const text = readFileSync(join(f.codex, "hooks.json"), "utf8");
+  assert.equal(text.trim().split("\n").length, 1, "a minified file stays minified");
+  run(f.args);
+  assert.equal(readFileSync(join(f.codex, "hooks.json"), "utf8"), text, "a pre-existing empty group does not make a rerun rewrite");
+
+  // Another tool appends after us; uninstall must keep its index.
+  const data = JSON.parse(text);
+  data.hooks.UserPromptSubmit.push({ hooks: [{ type: "command", command: "b" }] });
+  writeFileSync(join(f.codex, "hooks.json"), JSON.stringify(data));
+  run([...f.args, "--uninstall"]);
+  const after = readHooksFile(f).hooks.UserPromptSubmit;
+  assert.deepEqual(after, [{ hooks: [] }, { hooks: [{ type: "command", command: "a" }] }, { hooks: [] }, { hooks: [{ type: "command", command: "b" }] }]);
+});
+
+test("a symlinked hooks.json is refused by name", (t) => {
+  const f = fixture(t);
+  mkdirSync(f.codex, { recursive: true });
+  writeFileSync(join(f.base, "real-hooks.json"), "{}");
+  symlinkSync(join(f.base, "real-hooks.json"), join(f.codex, "hooks.json"));
+  assert.throws(() => run(f.args), /hooks\.json is a symlink/);
+});
+
+test("the hook command pins the codex home it was installed into", (t) => {
+  const f = fixture(t);
+  run(f.args);
+  assert.match(promptCommands(readHooksFile(f))[0], new RegExp(`^CODEX_HOME=${f.codex.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} `));
+});
+
+test("the mode hook reads $pstack inside markdown and reports a redundant off", (t) => {
+  const f = fixture(t);
+  const hook = (prompt) => {
+    const out = execFileSync(process.execPath, [hookScript], { input: JSON.stringify({ session_id: "m", prompt }), encoding: "utf8", env: { ...process.env, CODEX_HOME: f.codex } });
+    return out.trim() === "" ? undefined : JSON.parse(out).hookSpecificOutput.additionalContext;
+  };
+  assert.match(hook("**$pstack** please"), /^pstack mode is on/);
+  assert.match(hook("`$pstack off`"), /now off/);
+  assert.match(hook("`$pstack off`"), /already off/);
+  assert.match(hook("(`$pstack`) fix it"), /^pstack mode is on/);
+  assert.equal(hook("see `$pstack-how`") === undefined ? "off" : "on", "on", "still on from the line before");
+});

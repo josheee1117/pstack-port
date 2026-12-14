@@ -81,8 +81,8 @@ export function renderAdapter(root, fileName) {
   return rendered;
 }
 
-export function manifestContent({ root, files, links }) {
-  return `${JSON.stringify({ name: PSTACK, root, files, links: [...links].sort((left, right) => left.path.localeCompare(right.path)) }, null, 2)}\n`;
+export function manifestContent({ root, files, links, hooks }) {
+  return `${JSON.stringify({ name: PSTACK, root, files, links: [...links].sort((left, right) => left.path.localeCompare(right.path)), ...(hooks ? { hooks } : {}) }, null, 2)}\n`;
 }
 
 // Counts what a run changed and performs its writes. In a dry run every write

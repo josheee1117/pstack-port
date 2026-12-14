@@ -30,12 +30,13 @@ import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isOffWord, modeText } from "../adapter/mode.mjs";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const SKILLS = join(ROOT, "skills");
 export const SKILL_DIRS = [SKILLS, join(ROOT, "local-skills")];
 const ADAPTER = join(ROOT, "adapter");
-const ENTRY_SKILL = join(SKILLS, "poteto-mode", "SKILL.md");
+export const ENTRY_SKILL = join(SKILLS, "poteto-mode", "SKILL.md");
 // Pi's config directory, where user settings, skills, and sessions live.
 const AGENT_DIR = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
 
@@ -224,7 +225,7 @@ const RULES = [
   '- English prose: drop AI vocabulary (additionally, crucial, delve, enhance, foster, intricate, landscape, pivotal, showcase, testament, underscore, vibrant) and fancy "is" (serves as, stands as, boasts, features). Metaphor nouns (substrate, wedge, nexus, paradigm, north star, flywheel) become the concrete word.',
 ].join("\n");
 
-const PROSE_TEXT = [
+export const PROSE_TEXT = [
   "In effect for every reply and every file you write.",
   "",
   RULES,
@@ -232,21 +233,7 @@ const PROSE_TEXT = [
   `Long-form writing (a doc, RFC, README, PR description, or commit message): read ${join(SKILLS, "unslop", "SKILL.md")} for the full rule catalog, and ${join(SKILLS, "technical-writing", "SKILL.md")} for document structure.`,
 ].join("\n");
 
-/**
- * The mode reminder. Upstream's own reminder, with the entry skill's path. The
- * skill body is not re-sent: the model reads it once, when a task needs it.
- */
-const MODE_TEXT = [
-  "pstack mode is on for this session.",
-  "",
-  `On a new task, if a playbook matches or the work needs rigor, apply the mode's skill, ${ENTRY_SKILL}. Read it if its text is missing from your current context, including after compaction. Reuse it while present. On a casual turn, or when the user opts out, work normally.`,
-  "",
-  `While you follow a playbook, the user watches its steps through ${PLAN_TOOL}. Call it again each time a step finishes, before you start the next one.`,
-  "",
-  "Use `/pstack off` to turn the persistent mode off.",
-].join("\n");
-
-const OFF_WORDS = /^(off|disable|stop|exit)$/i;
+const MODE_TEXT = modeText({ entrySkill: ENTRY_SKILL, planTool: PLAN_TOOL, offCommand: "/pstack off" });
 
 function sessionNote(ctx) {
   try {
@@ -487,7 +474,7 @@ export default function pstack(pi) {
     handler: async (args, ctx) => {
       const text = args.trim();
 
-      if (OFF_WORDS.test(text)) {
+      if (isOffWord(text)) {
         modeOn = false;
         pi.appendEntry(MODE_ENTRY, { enabled: false });
         plan = noPlan();
