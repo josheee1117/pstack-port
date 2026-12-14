@@ -14,6 +14,7 @@
 import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { OFF_WORDS, modeText } from "../adapter/mode.mjs";
 
 const CODEX_HOME = process.env.CODEX_HOME || join(homedir(), ".codex");
 const MODE_DIR = join(CODEX_HOME, "pstack", "mode");
@@ -25,20 +26,17 @@ const STALE_MS = 30 * 24 * 3600 * 1000;
 // The mention may sit in backticks, brackets or bold, so the left edge is any
 // character that cannot continue a name.
 const ENTRY = /(?:^|[^\w$-])\$pstack(?![\w-])/;
-const COMMAND = /(?:^|[^\w$-])\$pstack\s+(off|disable|stop|exit|status)\b/i;
+const COMMAND = new RegExp(`(?:^|[^\\w$-])\\$pstack\\s+(${[...OFF_WORDS, "status"].join("|")})\\b`, "i");
 
-// Loaded only while the mode is on: the extension reads the adapter files on import.
-const modeText = async () => {
+// Codex's side of the shared mode text. The prose rules come from the Pi
+// extension, which reads the adapter files on import, so it loads only while
+// the mode is on.
+const reminder = async () => {
   const { ENTRY_SKILL, PROSE_TEXT } = await import("../extensions/pstack.js");
   return [
-    "pstack mode is on for this session.",
+    modeText({ entrySkill: ENTRY_SKILL, planTool: "update_plan", offCommand: "$pstack off" }),
     "",
-    `On a new task, if a playbook matches or the work needs rigor, apply the entry skill \`pstack\` (${ENTRY_SKILL}). Read it if its text is missing from your current context, including after compaction. Reuse it while present. On a casual turn, or when the user opts out, work normally.`,
     `Before the first pstack skill in this session, read ${ADAPTER}; it maps the skills to Codex.`,
-    "",
-    "While you follow a playbook, keep its steps in update_plan and update it each time a step finishes, before you start the next one.",
-    "",
-    "The user types `$pstack off` to leave the mode.",
     "",
     "Writing rules:",
     PROSE_TEXT,
@@ -99,7 +97,7 @@ async function main() {
   if (!on) return;
   // Rewriting every turn refreshes the mtime, so an active session never looks stale.
   writeFileSync(flag, "on\n");
-  say(await modeText());
+  say(await reminder());
 }
 
 // A hook failure must not block the prompt; Codex shows stderr to the user.

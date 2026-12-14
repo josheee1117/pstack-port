@@ -383,7 +383,7 @@ test("an unreadable hooks.json stops the install before any write", (t) => {
   assert.deepEqual(readdirSync(f.codex), ["hooks.json"]);
 });
 
-test("the mode hook turns on with $pstack, stays on, and turns off", (t) => {
+test("the mode hook turns on with $pstack, stays on, and turns off", async (t) => {
   const f = fixture(t);
   const hook = (session, prompt) => {
     const out = execFileSync(process.execPath, [hookScript], { input: JSON.stringify({ session_id: session, prompt }), encoding: "utf8", env: { ...process.env, CODEX_HOME: f.codex } });
@@ -392,7 +392,9 @@ test("the mode hook turns on with $pstack, stays on, and turns off", (t) => {
   assert.equal(hook("a", "plain question"), undefined, "silent while off");
   assert.equal(hook("a", "$pstack-how this module"), undefined, "a named skill does not enter the mode");
   assert.match(hook("a", "$pstack fix the bug"), /^pstack mode is on/);
-  assert.match(hook("a", "next turn"), /update_plan/, "later turns keep the reminder");
+  const { modeText } = await import("../adapter/mode.mjs");
+  const { ENTRY_SKILL } = await import("../extensions/pstack.js");
+  assert.ok(hook("a", "next turn").startsWith(modeText({ entrySkill: ENTRY_SKILL, planTool: "update_plan", offCommand: "$pstack off" })), "later turns keep the shared reminder, with Codex's plan tool and off command");
   assert.equal(hook("b", "other session"), undefined, "the flag is per session");
   assert.match(hook("a", "$pstack status"), /mode is on/);
   assert.match(hook("a", "$pstack off"), /now off/);
