@@ -18,6 +18,10 @@ The pstack skills were written for Cursor. This install adds them to Codex. Read
 - A pstack skill may tell you to create a project skill. Codex discovers project skills in `.agents/skills/<name>/SKILL.md`, so put it there.
 - Role model settings live in `{{agentDir}}/pstack-models.md`. Read `{{agentDir}}/pstack-roles.md` when the first is missing. This map only says where the choices are recorded; Codex still owns model selection.
 
+## Mode
+
+- `$pstack` turns on pstack mode for the session and `$pstack off` turns it off; a hook keeps the flag and adds the mode reminder to every prompt while it is on. That reminder is the mode's only signal: without it, `$pstack` applies to the current turn.
+
 ## Tools
 
 - `pstack_plan` is a Pi tool. In Codex the todolist is `update_plan`: pass the same short step labels in order, and update it as steps start, finish, or get skipped. Do not write the steps into the reply.

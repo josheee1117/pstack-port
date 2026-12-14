@@ -35,7 +35,7 @@ const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const SKILLS = join(ROOT, "skills");
 export const SKILL_DIRS = [SKILLS, join(ROOT, "local-skills")];
 const ADAPTER = join(ROOT, "adapter");
-const ENTRY_SKILL = join(SKILLS, "poteto-mode", "SKILL.md");
+export const ENTRY_SKILL = join(SKILLS, "poteto-mode", "SKILL.md");
 // Pi's config directory, where user settings, skills, and sessions live.
 const AGENT_DIR = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
 
@@ -224,7 +224,7 @@ const RULES = [
   '- English prose: drop AI vocabulary (additionally, crucial, delve, enhance, foster, intricate, landscape, pivotal, showcase, testament, underscore, vibrant) and fancy "is" (serves as, stands as, boasts, features). Metaphor nouns (substrate, wedge, nexus, paradigm, north star, flywheel) become the concrete word.',
 ].join("\n");
 
-const PROSE_TEXT = [
+export const PROSE_TEXT = [
   "In effect for every reply and every file you write.",
   "",
   RULES,
